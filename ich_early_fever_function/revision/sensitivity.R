@@ -1,0 +1,97 @@
+source("revision/independent.R")
+d=readtab("same")
+ims=split(d[d$mi>0,],d$mi[d$mi>0])
+h=readtab("extra")
+h$motor=as.character(h$motor)
+stopifnot(all((h$tmax>=38.3)==as.logical(ims[[1]]$fever)))
+k=knots3(ims[[1]]$age)
+f=ims[[1]]$fever
+y=ims[[1]]$functional_outcome
+B=with(h,cbind(sluggish=1*(pupil==1),nonreact=1*(pupil==2),bp90=1*(bp<90),o290=1*(o2<90)))
+B2=with(h,cbind(sluggish=1*(pupil==1),nonreact=1*(pupil==2),bp90=1*(bpmin<90),o290=1*(o2min<90)))
+D=with(h,cbind(extra,subdural,tsah,epidural,contusion_or_focal))
+I=with(h,cbind(infra,supra))
+logs=list()
+run=function(n,ix=rep(TRUE,nrow(h)),ex=f,plus=NULL,nn=NULL,dropct=FALSE,yy=y,agek=k){
+ # Require an observed motor score for severity models to avoid complete separation in the single missing-score case.
+ if(grepl("^(sev|pre_|land12|trauma_matched|trauma_sev|ich_matched|ich_sev|survivor_base|survivor_sev)",n))ix=ix & h$motor!="missing"
+ idx=which(ix)
+ miss=idx[h$motor[idx]=="missing"]
+ if(length(miss)>0 && (all(y[miss]==0) || all(y[miss]==max(yy[idx])))) {
+    message(n, " removed separated motor-missing stratum n=",length(miss))
+    idx=setdiff(idx,miss)
+ }
+ xs=ex[idx]*1
+ stopifnot(all(is.finite(xs)),length(unique(xs))>1)
+ e=matrix(NA_real_,length(ims),4)
+ for(i in seq_along(ims)){
+  t=ims[[i]][idx,]
+  t$fever=xs
+  if(!is.null(nn)) t$log_n_temp=log(nn[idx])
+  if(dropct)t=t[,!grepl("midline|intraventricular|herniation",names(t))]
+  x=mat(t,agek)
+  if(!is.null(plus)){
+   x=cbind(x,as.matrix(plus)[idx,,drop=FALSE]*1)
+   stopifnot(!anyNA(x))
+   qr0=qr(cbind(1,x));x=x[,sort(qr0$pivot[seq_len(qr0$rank)][-1]-1),drop=FALSE]
+  }
+  fit=ordinal(x,yy[idx])
+  e[i,]=c(fit$b[1],fit$V[1,1],fit$grad,max(abs(fit$b)))
+ }
+ val=cbind(model=n,n=length(idx),exposed=sum(xs),pool(e[,1],e[,2]),maxscore=max(e[,3]),maxcoeff=max(e[,4]),terms=ncol(x))
+ print(paste(n,length(idx),sum(xs),round(val$OR,3),round(val$low,3),round(val$high,3),round(val$maxcoeff,1)))
+ logs[[n]]<<-val;store(do.call(rbind,logs),"sensitivity")
+}
+run("strict375",ex=h$f375)
+run("hrs24",h$avail24,h$f24)
+run("no_both",!h$both)
+run("trauma_only",h$trauma,agek=knots3(ims[[1]]$age[h$trauma]))
+run("ich_only",h$ich,agek=knots3(ims[[1]]$age[h$ich]))
+run("no_conflict",!h$conflict)
+run("no_hospice",!h$hospice)
+run("sev_base",h$sev)
+run("sev_first",h$sev,plus=B)
+run("sev_worst",h$sev,plus=B2)
+run("pre_base",h$sevbefore)
+run("pre_sev",h$sevbefore,plus=B)
+run("land12_base",h$sev12,h$poslate)
+run("land12_sev",h$sev12,h$poslate,B)
+run("three_each_all",h$adequate)
+run("three_each_sampled",h$adequate,h$sampled)
+run("three_each_newcount",h$adequate,h$sampled,nn=h$blocks)
+run("eight_all",h$blocks==8)
+run("eight_sampled",h$blocks==8,h$sampled)
+run("median_same_time",ex=h$dedup)
+for(end in c(72,168)){
+ ix=h[[paste0("elig",end)]]
+ run(paste0("prior",end),ix)
+ run(paste0("long",end),ix,h[[paste0("f",end)]])
+ run(paste0("longcount",end),ix,h[[paste0("f",end)]],nn=h[[paste0("n",end)]])
+}
+run("icu_baseline",h$eligicu)
+run("icu48",h$eligicu,h$ficu,nn=h$nicu)
+run("trauma_bleed",h$trauma&h$traumatic_bleed)
+run("trauma_no_extra",h$trauma&!h$extra)
+run("no_extra",!h$extra)
+run("trauma_dx",h$trauma,plus=D)
+run("ich_dx",h$ich,plus=I)
+run("trauma_matched",h$trauma&h$sev)
+run("trauma_sev",h$trauma&h$sev,plus=cbind(B,D))
+run("ich_matched",h$ich&h$sev)
+run("ich_sev",h$ich&h$sev,plus=cbind(B,I))
+run("ct_only",h$ctavail)
+run("ct_omitted",dropct=TRUE)
+run("period1",!h$period2)
+run("period2",h$period2)
+for(g in c("6","4-5","1-3"))run(paste0("motor",g),h$motor==g)
+cu=model.matrix(~cultgroup,data=h)[,-1,drop=FALSE]
+run("culture",plus=cu)
+run("culture_abx",plus=cbind(cu,abx=h$antibiotic))
+run("culture_abx2",plus=cbind(cu,abx=h$antibiotic_no_cefazolin))
+run("no_on",!h$device_on)
+run("no_limit_code",!h$limited)
+run("no_cmo",!h$cmo)
+run("survivors",!h$death&!h$hospice)
+run("survivor_no_extra",!h$death&!h$hospice&!h$extra)
+run("survivor_base",!h$death&!h$hospice&h$sev)
+run("survivor_sev",!h$death&!h$hospice&h$sev,plus=cbind(B,extra=h$extra))

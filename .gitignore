@@ -1,0 +1,23 @@
+# Track source files, documentation and the three reviewed model summaries.
+*
+!*/
+!*.py
+!*.R
+!*.md
+!*.sh
+!/.gitignore
+!/requirements.txt
+!/verification/reference.csv
+!/verification/imputation_estimates.csv
+!/verification/complete_case.csv
+
+# Keep restricted data, working directories and generated results local.
+private/
+cache/
+results/
+out/
+review/
+data/
+__pycache__/
+.venv/
+.Rproj.user/
